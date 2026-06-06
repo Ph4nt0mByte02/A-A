@@ -6,8 +6,11 @@
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-<meta name="theme-color" content="#f0d8e0"/>
+<meta name="apple-mobile-web-app-title" content="A&amp;A"/>
+<meta name="theme-color" content="#e07ba6"/>
 <link rel="manifest" href="manifest.json"/>
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png"/>
 <title>A&amp;A</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
@@ -760,7 +763,24 @@ body.animations-off #main *,body.animations-off #main *::before,body.animations-
 .romantic-night #v-nosotros .aa-reunion-banner{background:rgba(64,28,40,0.55)!important;color:#ffd9e2!important;}
 .romantic-night #v-nosotros .aa-reunion-banner strong{color:#ff9ebb!important;}
 .romantic-night #v-nosotros .aa-ld-clock .lbl{color:#d6aab8!important;}
-@media (max-width:480px){.couple-stats{grid-template-columns:1fr 1fr;}.aa-ld-time{font-size:26px;}.couple-hero{padding:14px;}.couple-title{font-size:19px;}.couple-card h3{font-size:15px;}.aa-flower-row{flex-wrap:wrap;}}</style>
+@media (max-width:480px){.couple-stats{grid-template-columns:1fr 1fr;}.aa-ld-time{font-size:26px;}.couple-hero{padding:14px;}.couple-title{font-size:19px;}.couple-card h3{font-size:15px;}.aa-flower-row{flex-wrap:wrap;}}
+/* ==================== NATIVE APP FEEL ==================== */
+html,body{overscroll-behavior:none;}
+body{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
+.view,.msgs-wrap,#msgs,.gcp-messages,#settings-panel{-webkit-overflow-scrolling:touch;overscroll-behavior:contain;scroll-behavior:smooth;}
+/* tactile press feedback like a native app */
+.tab,.send-btn,.pub-btn,.c-btn,.lang-btn,.theme-btn,.msgs-header-btn,.rp-action-btn,.aa-btn,.lock-btn,.emoji-btn,.call-icon-btn,.voice-btn,.img-btn,.video-btn{transition:transform .12s ease,filter .12s ease,background .2s ease;}
+.tab:active,.send-btn:active,.pub-btn:active,.c-btn:active,.lang-btn:active,.msgs-header-btn:active,.aa-btn:active,.lock-btn:active{transform:scale(.94);}
+.send-btn:active{filter:brightness(1.1);}
+/* new incoming/sent message gently pops in (only applied to newly added rows) */
+@keyframes aaMsgIn{from{opacity:0;transform:translateY(8px) scale(.98);}to{opacity:1;transform:none;}}
+.msg-row.aa-msg-in{animation:aaMsgIn .26s cubic-bezier(.22,.61,.36,1);}
+/* respect notch / status bar when installed as an app */
+@media (display-mode:standalone),(display-mode:fullscreen){
+  .topbar{padding-top:max(10px,env(safe-area-inset-top));}
+  #lock{padding-top:env(safe-area-inset-top);}
+}
+@media (prefers-reduced-motion:reduce){.msg-row.aa-msg-in{animation:none;}.view.on{animation:none;}}</style>
 </head>
 <body>
 <div id="app">
@@ -1840,8 +1860,7 @@ function translateMessage(msgId,text,targetEl){
 }
 
 // ==================== RENDER MESSAGES (with video support) ====================
-function renderMessages(docs,el,scrollToBottom){
-  el.innerHTML=docs.map(function(d){
+function buildMessageHTML(d){
     var m=d.data(),id=d.id,mine=m.author===me.name;
     var side=mine?'me':'them';
     var ytPrev=buildYTPreview(m.text||'');
@@ -1868,13 +1887,34 @@ function renderMessages(docs,el,scrollToBottom){
     var textHTML=isSticker?'<span class="sticker-msg">'+m.text+'</span>':(m.text?renderText(m.text):'');
     var editedMark=m.edited?'<span class="edited-mark">'+tk('edit')+'</span>':'';
     var avHTML=mine?'':getAvatarSmall(m.authorEmail||'',26);
-    return '<div class="msg-row '+side+'" data-id="'+id+'">'+
+    return '<div class="msg-row '+side+'" data-id="'+id+'" data-ts="'+(m.ts&&m.ts.toMillis?m.ts.toMillis():'')+'">'+
       '<div class="msg-row-inner">'+avHTML+
       '<div class="'+bubbleClass+'" data-id="'+id+'" data-author="'+m.author+'" data-author-email="'+(m.authorEmail||'')+'" data-text="'+encodeURIComponent(m.text||'')+'">'+
       picker+replyHTML+textHTML+imgHTML+gifHTML+videoHTML+audioHTML+ytPrev+snapPrev+instaPrev+
       '<span class="btime">'+editedMark+(m.ts?fmt(m.ts.toDate(),true):'')+'</span>'+
       '</div></div>'+reactBar+'<div id="trans-'+id+'" style="max-width:80%;"></div></div>';
-  }).join('');
+}
+
+function renderMessages(docs,el,scrollToBottom){
+  el.innerHTML=docs.map(buildMessageHTML).join('');
+  if(scrollToBottom)el.scrollTop=el.scrollHeight;
+}
+
+// Incremental chat updates: only touch rows that changed instead of rebuilding all ~500.
+function aaMsgTs(doc){var t=doc.data().ts;return t&&t.toMillis?t.toMillis():Number.MAX_SAFE_INTEGER;}
+function aaNodeFromHTML(html){var tpl=document.createElement('template');tpl.innerHTML=html.trim();return tpl.content.firstChild;}
+function aaFindRow(el,id){var rows=el.children;for(var i=0;i<rows.length;i++){var r=rows[i];if(r.getAttribute&&r.classList&&r.classList.contains('msg-row')&&r.getAttribute('data-id')===id)return r;}return null;}
+function aaInsertSorted(el,node,ts){var rows=el.children;for(var i=rows.length-1;i>=0;i--){var r=rows[i];if(!r.classList||!r.classList.contains('msg-row'))continue;var rts=parseInt(r.getAttribute('data-ts')||'0',10);if(rts<=ts){if(r.nextSibling)el.insertBefore(node,r.nextSibling);else el.appendChild(node);return;}}el.insertBefore(node,el.firstChild);}
+function applyMsgChanges(changes,el,scrollToBottom){
+  var emptyP=el.querySelector('.empty');if(emptyP)emptyP.remove();
+  changes.forEach(function(c){
+    var id=c.doc.id,existing=aaFindRow(el,id);
+    if(c.type==='removed'){if(existing)existing.remove();return;}
+    var node=aaNodeFromHTML(buildMessageHTML(c.doc));
+    if(existing){if(existing.outerHTML!==node.outerHTML)el.replaceChild(node,existing);return;}
+    node.classList.add('aa-msg-in');
+    aaInsertSorted(el,node,aaMsgTs(c.doc));
+  });
   if(scrollToBottom)el.scrollTop=el.scrollHeight;
 }
 
@@ -1909,12 +1949,16 @@ function loadMsgs(){
   var firstLoad=true;
   unsubM=db.collection('messages').orderBy('ts','desc').limit(500).onSnapshot({includeMetadataChanges:true},function(snap){
     var el=document.getElementById('msgs');
-    if(snap.empty){el.innerHTML='<p class="empty">'+tk('emptyMsgs')+'</p>';return;}
+    if(snap.empty){el.innerHTML='<p class="empty">'+tk('emptyMsgs')+'</p>';firstLoad=false;return;}
     var wasBottom=firstLoad||!userScrolledUp;
     if(!firstLoad&&userScrolledUp){unreadCount+=snap.docChanges().filter(function(c){return c.type==='added';}).length;if(unreadCount>0){unreadBadge.textContent=unreadCount>99?'99+':unreadCount;unreadBadge.style.display='flex';}}
-    firstLoad=false;
-    var docs=snap.docs.slice().sort(function(a,b){var ta=a.data().ts?a.data().ts.toMillis():Number.MAX_SAFE_INTEGER;var tb=b.data().ts?b.data().ts.toMillis():Number.MAX_SAFE_INTEGER;return ta-tb;});
-    renderMessages(docs,el,wasBottom);
+    if(firstLoad){
+      firstLoad=false;
+      var docs=snap.docs.slice().sort(function(a,b){var ta=a.data().ts?a.data().ts.toMillis():Number.MAX_SAFE_INTEGER;var tb=b.data().ts?b.data().ts.toMillis():Number.MAX_SAFE_INTEGER;return ta-tb;});
+      renderMessages(docs,el,wasBottom);
+    }else{
+      applyMsgChanges(snap.docChanges(),el,wasBottom);
+    }
   },function(err){
     if(err.code==='failed-precondition'||err.code==='unimplemented'){
       unsubM=db.collection('messages').limit(500).onSnapshot(function(snap){var el=document.getElementById('msgs');if(snap.empty){el.innerHTML='<p class="empty">'+tk('emptyMsgs')+'</p>';return;}var docs=snap.docs.slice().sort(function(a,b){return(a.data().ts?a.data().ts.toMillis():0)-(b.data().ts?b.data().ts.toMillis():0);});renderMessages(docs,el,true);});
@@ -3135,6 +3179,14 @@ window.openGame=function(type){
   </div>
 </div>
 
+<script>
+/* Register service worker so A&A installs and launches like a native app. */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  });
+}
+</script>
 </body>
 </html>
 
